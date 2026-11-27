@@ -2,6 +2,19 @@
 // 提供圖片分析以自動產生投票主題與選項（支援 Gemini 與 NVIDIA NIM）
 
 /**
+ * 遮蔽 upstream body 中的 API 金鑰格式，避免寫入 log
+ * @param {string} str
+ * @returns {string}
+ */
+function redactUpstreamBody(str) {
+  if (typeof str !== 'string') return String(str);
+  return str
+    .replace(/AIza[0-9A-Za-z_-]+/g, '[REDACTED]')
+    .replace(/nvapi-[0-9A-Za-z_-]+/g, '[REDACTED]')
+    .replace(/Bearer\s+\S+/g, 'Bearer [REDACTED]');
+}
+
+/**
  * 從 base64 字串中解析 mimeType 與純 base64 資料
  * @param {string} dataUrl 
  * @returns {{ mimeType: string, base64: string }}
@@ -129,6 +142,7 @@ async function extractWithGemini(mimeType, base64Data, promptText) {
   };
 
   let res;
+  const t0Gemini = Date.now();
   try {
     res = await fetch(url, {
       method: 'POST',
@@ -146,13 +160,18 @@ async function extractWithGemini(mimeType, base64Data, promptText) {
     throw new Error(`連線至 Gemini API 失敗：${fetchErr.message}`);
   }
 
-  const data = await res.json();
+  const t1Gemini = Date.now();
+  const rawBodyGemini = await res.text();
+  const elapsedGemini = t1Gemini - t0Gemini;
+  let dataGemini = {};
+  try { dataGemini = JSON.parse(rawBodyGemini); } catch (_) {}
   if (!res.ok) {
-    const errorMsg = data.error?.message || `HTTP ${res.status}`;
+    console.error(`[AI Error] provider=gemini model=${model} HTTP=${res.status} elapsed=${elapsedGemini}ms body=${redactUpstreamBody(rawBodyGemini).slice(0, 1000)}`);
+    const errorMsg = dataGemini.error?.message || `HTTP ${res.status}`;
     throw new Error(`Gemini API 回傳錯誤：${errorMsg}`);
   }
 
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  const rawText = dataGemini.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawText) {
     throw new Error('Gemini 未回傳任何文字內容，可能是圖片無法辨識或觸發安全性過濾');
   }
@@ -169,7 +188,7 @@ async function extractWithNvidia(mimeType, base64Data, promptText) {
     throw new Error('尚未設定 NVIDIA API 金鑰，請聯絡管理者設定 API 金鑰');
   }
 
-  const model = 'meta/llama-3.2-90b-vision-instruct';
+  const model = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
   const url = 'https://integrate.api.nvidia.com/v1/chat/completions';
 
   const requestBody = {
@@ -189,10 +208,11 @@ async function extractWithNvidia(mimeType, base64Data, promptText) {
       }
     ],
     temperature: 0.2,
-    max_tokens: 1500
+    max_tokens: 2048
   };
 
   let res;
+  const t0Nvidia = Date.now();
   try {
     res = await fetch(url, {
       method: 'POST',
@@ -210,13 +230,20 @@ async function extractWithNvidia(mimeType, base64Data, promptText) {
     throw new Error(`連線至 NVIDIA API 失敗：${fetchErr.message}`);
   }
 
-  const data = await res.json();
+  const rawBodyNvidia = await res.text();
+  const elapsedNvidia = Date.now() - t0Nvidia;
+  let dataNvidia = {};
+  try { dataNvidia = JSON.parse(rawBodyNvidia); } catch (_) {}
   if (!res.ok) {
-    const errorMsg = data.error?.message || `HTTP ${res.status}`;
+    console.error(`[AI Error] provider=nvidia model=${model} HTTP=${res.status} elapsed=${elapsedNvidia}ms body=${redactUpstreamBody(rawBodyNvidia).slice(0, 1000)}`);
+    if (res.status === 404 || res.status === 410) {
+      throw new Error('此模型暫時無法使用，請改用另一個選項');
+    }
+    const errorMsg = dataNvidia.error?.message || dataNvidia.detail || `HTTP ${res.status}`;
     throw new Error(`NVIDIA API 回傳錯誤：${errorMsg}`);
   }
 
-  const rawText = data.choices?.[0]?.message?.content;
+  const rawText = dataNvidia.choices?.[0]?.message?.content;
   if (!rawText) {
     throw new Error('NVIDIA NIM 未回傳任何文字內容');
   }

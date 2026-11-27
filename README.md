@@ -37,7 +37,7 @@ npm start
 
 系統支援兩種 AI 提供者（可於後台自由切換）：
 1. **Google Gemini**：使用 `gemini-3.6-flash` 模型
-2. **NVIDIA NIM**：使用 `meta/llama-3.2-90b-vision-instruct` 模型
+2. **NVIDIA NIM**：使用 `nvidia/nemotron-3.5-super-vl-120b-a12b` 模型
 
 ### 1. 取得 API 金鑰
 
@@ -46,7 +46,7 @@ npm start
   2. 登入 Google 帳號後，點擊「Create API key」建立一組金鑰。
 - **NVIDIA NIM API Key**：
   1. 前往 [NVIDIA Build](https://build.nvidia.com/)。
-  2. 尋找 `meta/llama-3.2-90b-vision-instruct` 模型，點擊右上角「Get API Key」即可生成金鑰。
+  2. 尋找 `nvidia/nemotron-3.5-super-vl-120b-a12b` 模型，點擊右上角「Get API Key」即可生成金鑰。
 
 ### 2. 設定環境變數
 

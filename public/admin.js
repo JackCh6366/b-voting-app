@@ -340,6 +340,53 @@ addOptionRow();
 
 // ---------- AI 輔助建立邏輯 ----------
 
+/**
+ * 在前端縮圖，確保送出的 base64 遠低於 Vercel 4.5MB payload 限制。
+ * 長邊最多 1600px、JPEG 品質 0.8；若仍超過 ~3.3MB base64 則降質再試。
+ * @param {string} dataUrl  原始 data URL
+ * @returns {Promise<string>} 縮圖後的 data URL（JPEG）
+ */
+async function resizeImageForUpload(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const MAX_SIDE = 1600;
+      let w = img.naturalWidth;
+      let h = img.naturalHeight;
+      if (w > MAX_SIDE || h > MAX_SIDE) {
+        if (w > h) { h = Math.round(h * MAX_SIDE / w); w = MAX_SIDE; }
+        else { w = Math.round(w * MAX_SIDE / h); h = MAX_SIDE; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+
+      // base64 portion 長度對應約 3.3MB 原始位元組時安全送出（base64 overhead ×4/3）
+      const BASE64_LIMIT = 3.3 * 1024 * 1024 * (4 / 3);
+      const getB64Len = (s) => (s.split(',')[1] || s).length;
+
+      let quality = 0.8;
+      let result = canvas.toDataURL('image/jpeg', quality);
+
+      while (getB64Len(result) > BASE64_LIMIT && quality > 0.4) {
+        quality = Math.round((quality - 0.1) * 10) / 10;
+        result = canvas.toDataURL('image/jpeg', quality);
+      }
+
+      if (getB64Len(result) > BASE64_LIMIT) {
+        reject(new Error('圖片壓縮後仍然過大，請換一張較小的圖片'));
+        return;
+      }
+
+      resolve(result);
+    };
+    img.onerror = () => reject(new Error('圖片載入失敗，請重新上傳'));
+    img.src = dataUrl;
+  });
+}
+
 aiProviderRadios.forEach(radio => {
   radio.addEventListener('change', () => {
     if (radio.value === 'gemini') {
@@ -428,12 +475,22 @@ aiAnalyzeBtn.onclick = async () => {
   const originalText = aiAnalyzeBtn.innerHTML;
   aiAnalyzeBtn.innerHTML = '⏳ AI 正在分析圖片中，請稍候...';
 
+  let imageToSend;
+  try {
+    imageToSend = await resizeImageForUpload(currentImageBase64);
+  } catch (resizeErr) {
+    aiAnalyzeBtn.disabled = false;
+    aiAnalyzeBtn.innerHTML = originalText;
+    alert(resizeErr.message || '圖片處理失敗，請重新上傳');
+    return;
+  }
+
   try {
     const res = await fetch('/api/ai/extract-poll', {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        image: currentImageBase64,
+        image: imageToSend,
         provider: selectedProvider,
         prompt
       })
